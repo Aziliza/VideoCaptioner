@@ -320,9 +320,9 @@ def merge_audio_by_subtitle(
     srt_path: str,
     output_file: Optional[str] = None,
 ) -> Tuple[bool, str]:
-    """根据字幕时间轴合并音频
+    """根据字幕时间轴合并音频（解决语音重叠问题）
 
-    读取 SRT 字幕文件和对应的音频文件，按字幕时间轴合并成完整的音频。
+    读取 SRT 字幕文件和对应的音频文件，自动检测并修复时间重叠问题，确保语音片段无缝衔接。
 
     Args:
         audio_dir: 音频文件目录，包含 audio_1.mp3, audio_2.mp3 等文件
@@ -362,44 +362,93 @@ def merge_audio_by_subtitle(
         if not asr_data.segments:
             raise ValueError("字幕文件为空")
 
-        # 获取最后一个字幕的结束时间，作为总时长
-        total_duration_ms = asr_data.segments[-1].end_time
-        logger.info(f"字幕总时长: {total_duration_ms / 1000:.2f} 秒")
+        logger.info(f"解析到 {len(asr_data.segments)} 条字幕")
 
-        # 创建静音的基础音频
-        merged_audio = AudioSegment.silent(duration=total_duration_ms)
-
-        # 遍历每一个字幕，加载对应的音频并放置到正确位置
+        # 第一步：分析所有音频片段的实际时长
+        audio_info = []  # 存储 (audio_segment, original_start_time, original_end_time, audio_duration)
         for idx, seg in enumerate(asr_data.segments):
             audio_file = audio_path / f"audio_{idx + 1}.mp3"
 
             if not audio_file.exists():
                 logger.warning(f"音频文件不存在，跳过: {audio_file}")
+                audio_info.append(None)
                 continue
 
             try:
                 # 加载音频
                 audio = AudioSegment.from_mp3(str(audio_file))
-
-                # 获取字幕的开始时间
-                start_time_ms = seg.start_time
-
-                # 计算音频时长（如果太长，截断；如果太短，保持原样）
                 audio_duration_ms = len(audio)
-                subtitle_duration_ms = seg.end_time - seg.start_time
-
-                if audio_duration_ms > subtitle_duration_ms:
-                    # 音频比字幕长，截断
-                    audio = audio[:subtitle_duration_ms]
-                    logger.debug(f"音频过长，截断: {audio_file}")
-
-                # 将音频叠加到正确位置
-                merged_audio = merged_audio.overlay(audio, position=start_time_ms)
-                logger.debug(f"已添加音频: {audio_file} (位置: {start_time_ms}ms)")
-
+                audio_info.append((audio, seg.start_time, seg.end_time, audio_duration_ms))
+                logger.debug(f"音频 {idx + 1}: 原始时长 {seg.end_time - seg.start_time}ms, 实际音频 {audio_duration_ms}ms")
             except Exception as e:
-                logger.error(f"处理音频失败 {audio_file}: {str(e)}")
+                logger.error(f"加载音频失败 {audio_file}: {str(e)}")
+                audio_info.append(None)
+
+        # 第二步：计算调整后的时间轴，解决重叠问题
+        adjusted_timings = []
+        last_end_time = 0  # 上一个音频的结束时间
+        overlap_fixed = 0  # 修复的重叠数量
+
+        for idx, info in enumerate(audio_info):
+            if info is None:
+                adjusted_timings.append(None)
                 continue
+
+            audio, original_start, original_end, audio_duration = info
+
+            # 根据原始字幕的开始时间和上一个音频的结束时间，确定新的开始时间
+            # 原则：确保不与上一个音频重叠，同时尽量保持原始时间轴
+            new_start_time = max(original_start, last_end_time)
+
+            # 计算新的结束时间
+            new_end_time = new_start_time + audio_duration
+
+            # 检查是否与下一个字幕重叠（如果有下一个）
+            if idx + 1 < len(audio_info) and audio_info[idx + 1] is not None:
+                _, next_original_start, _, _ = audio_info[idx + 1]
+                if new_end_time > next_original_start:
+                    # 与下一个字幕的原始开始时间重叠，我们需要截断当前音频
+                    # 但至少保留一个最小长度（比如100ms）
+                    min_duration = 100
+                    max_allowed_duration = next_original_start - new_start_time
+                    if max_allowed_duration > min_duration:
+                        audio = audio[:max_allowed_duration]
+                        new_end_time = new_start_time + max_allowed_duration
+                        logger.debug(f"音频 {idx + 1}: 为避免与下一个重叠，截断到 {max_allowed_duration}ms")
+                    overlap_fixed += 1
+
+            # 检查是否与上一个音频有重叠
+            if new_start_time > original_start:
+                overlap_fixed += 1
+                logger.debug(f"音频 {idx + 1}: 检测到重叠，调整开始时间从 {original_start}ms 到 {new_start_time}ms")
+
+            adjusted_timings.append((audio, new_start_time, new_end_time))
+            last_end_time = new_end_time
+
+        logger.info(f"时间轴调整完成，共修复 {overlap_fixed} 处重叠")
+
+        # 第三步：创建合并后的音频
+        # 计算最终需要的总时长
+        total_duration_ms = last_end_time
+        if total_duration_ms == 0:
+            # 如果没有有效音频，使用字幕的原始总时长
+            total_duration_ms = asr_data.segments[-1].end_time
+
+        logger.info(f"音频总时长: {total_duration_ms / 1000:.2f} 秒")
+
+        # 创建静音的基础音频
+        merged_audio = AudioSegment.silent(duration=total_duration_ms)
+
+        # 第四步：将调整后的音频片段叠加到基础音频上
+        for idx, timing in enumerate(adjusted_timings):
+            if timing is None:
+                continue
+
+            audio, start_time_ms, end_time_ms = timing
+
+            # 将音频叠加到正确位置
+            merged_audio = merged_audio.overlay(audio, position=start_time_ms)
+            logger.debug(f"已添加音频 {idx + 1}: 位置 {start_time_ms}ms - {end_time_ms}ms")
 
         # 导出合并后的音频
         logger.info("正在导出合并后的音频...")
@@ -408,13 +457,6 @@ def merge_audio_by_subtitle(
         # 验证结果
         output_duration_ms = len(merged_audio)
         logger.info(f"合并成功，音频时长: {output_duration_ms / 1000:.2f} 秒")
-
-        # 验证时长一致性（允许 1 秒误差）
-        if abs(output_duration_ms - total_duration_ms) > 1000:
-            logger.warning(
-                f"音频时长与字幕时长差异较大: "
-                f"{output_duration_ms}ms vs {total_duration_ms}ms"
-            )
 
         return True, str(output_file)
 
