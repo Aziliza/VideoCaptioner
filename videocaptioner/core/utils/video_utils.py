@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 from contextlib import contextmanager
 from pathlib import Path
-from typing import TYPE_CHECKING, Callable, Literal, Optional
+from typing import TYPE_CHECKING, Callable, Literal, Optional, Tuple
 
 from ..entities import (
     AudioStreamInfo,
@@ -523,6 +523,170 @@ def _extract_thumbnail(video_path: str, seek_time: float, thumbnail_path: str) -
     except Exception as e:
         logger.exception(f"提取缩略图时出错: {str(e)}")
         return False
+
+
+def replace_audio_track(
+    video_path: str,
+    audio_path: str,
+    output_path: Optional[str] = None,
+    progress_callback: Optional[Callable[[str, str], None]] = None,
+) -> Tuple[bool, str]:
+    """
+    使用 FFmpeg 替换视频文件中的音轨为 TTS 音频文件
+    
+    使用流复制（stream copy）功能处理视频流，确保处理效率高，不重新编码视频
+    
+    Args:
+        video_path: 输入视频文件路径
+        audio_path: TTS 音频文件路径
+        output_path: 输出视频文件路径（可选，默认为自动命名）
+        progress_callback: 进度回调函数，接收 (progress, message)
+    
+    Returns:
+        (success, output_file_path)
+        - success: 是否成功
+        - output_file_path: 输出文件路径
+    
+    Raises:
+        FileNotFoundError: 输入文件不存在
+        Exception: FFmpeg 执行失败
+    """
+    # 验证输入文件存在
+    video_file = Path(video_path)
+    audio_file = Path(audio_path)
+
+    if not video_file.exists():
+        raise FileNotFoundError(f"视频文件不存在: {video_path}")
+    if not audio_file.exists():
+        raise FileNotFoundError(f"音频文件不存在: {audio_path}")
+
+    # 确定输出文件路径
+    if output_path is None:
+        # 自动生成输出文件名：原文件名_tts_audio.扩展名
+        video_stem = video_file.stem
+        video_suffix = video_file.suffix
+        output_path = str(video_file.parent / f"{video_stem}_tts_audio{video_suffix}")
+
+    output_file = Path(output_path)
+    output_file.parent.mkdir(parents=True, exist_ok=True)
+
+    logger.info("开始替换音轨")
+    logger.info(f"输入视频: {video_path}")
+    logger.info(f"输入音频: {audio_path}")
+    logger.info(f"输出文件: {output_path}")
+
+    # 构建 FFmpeg 命令
+    # 使用流复制：-c:v copy（视频复制），仅替换音频流
+    cmd = [
+        "ffmpeg",
+        "-i", video_path,
+        "-i", audio_path,
+        "-c:v", "copy",  # 视频流复制（不重新编码）
+        "-c:a", "aac",  # 音频编码为 AAC（兼容性好）
+        "-map", "0:v:0",  # 使用第一个视频流
+        "-map", "1:a:0",  # 使用第二个文件的第一个音频流
+        "-shortest",  # 以最短的流时长为准
+        "-y",  # 覆盖输出文件
+        str(output_path)
+    ]
+
+    cmd_str = subprocess.list2cmdline(cmd)
+    logger.debug(f"FFmpeg 命令: {cmd_str}")
+
+    process = None
+    try:
+        # 获取视频信息用于进度计算
+        video_info = get_video_info(video_path)
+        total_duration = video_info.duration_seconds if video_info else None
+        if total_duration:
+            logger.debug(f"视频总时长: {total_duration:.2f}秒")
+
+        # 启动 FFmpeg 进程
+        process = subprocess.Popen(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            creationflags=(
+                getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+            ),
+        )
+
+        # 实时处理输出并更新进度
+        current_time = 0
+        while True:
+            output_line = process.stderr.readline()
+            if not output_line or (process.poll() is not None):
+                break
+
+            if progress_callback and total_duration:
+                # 解析当前处理时间
+                time_match = re.search(
+                    r"time=(\d{2}):(\d{2}):(\d{2}\.\d{2})", output_line
+                )
+                if time_match:
+                    h, m, s = map(float, time_match.groups())
+                    current_time = h * 3600 + m * 60 + s
+                    progress = min(100, (current_time / total_duration) * 100)
+                    progress_callback(f"{round(progress)}", "正在替换音轨")
+
+        if progress_callback:
+            progress_callback("100", "替换完成")
+
+        # 检查返回码
+        return_code = process.wait()
+        if return_code != 0:
+            error_info = process.stderr.read()
+            logger.error("FFmpeg 替换音轨失败")
+            logger.error(f"返回码: {return_code}")
+            logger.error(f"命令: {cmd_str}")
+            if error_info:
+                logger.error(f"错误输出: {error_info}")
+            raise Exception(f"FFmpeg 返回码: {return_code}")
+
+        # 验证输出文件
+        if not output_file.exists():
+            raise Exception("输出文件未创建")
+
+        # 验证音视频同步性和完整性
+        logger.info("正在验证输出文件...")
+        output_info = get_video_info(str(output_path))
+
+        if not output_info:
+            logger.error("无法获取输出文件信息")
+            return False, ""
+
+        # 验证文件有视频流和音频流
+        if output_info.width == 0 and output_info.height == 0:
+            logger.error("输出文件无视频流")
+            return False, ""
+
+        if not output_info.audio_streams:
+            logger.error("输出文件无音频流")
+            return False, ""
+
+        logger.info("音轨替换成功！")
+        logger.info(f"输出文件: {output_path}")
+        logger.info(f"视频分辨率: {output_info.width}x{output_info.height}")
+        logger.info(f"视频编码: {output_info.video_codec}")
+        logger.info(f"音频编码: {output_info.audio_codec}")
+        logger.info(f"文件时长: {output_info.duration_seconds:.2f}秒")
+
+        return True, str(output_path)
+
+    except subprocess.SubprocessError as e:
+        logger.error("FFmpeg 进程错误")
+        logger.error(f"错误: {str(e)}")
+        if process and process.poll() is None:
+            process.kill()
+        raise
+    except Exception as e:
+        logger.exception(f"替换音轨过程出错: {str(e)}")
+        if process and process.poll() is None:
+            process.kill()
+        raise
 
 
 def add_subtitles_with_style(

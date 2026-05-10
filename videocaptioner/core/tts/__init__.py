@@ -4,6 +4,7 @@
 """
 
 from .base import BaseTTS
+from .mimo import MimoTTS
 from .openai_fm import OpenAIFmTTS
 from .openai_tts import OpenAITTS
 from .siliconflow import SiliconFlowTTS, VoiceCloneManager
@@ -16,6 +17,7 @@ __all__ = [
     "OpenAIFmTTS",
     "SiliconFlowTTS",
     "VoiceCloneManager",
+    "MimoTTS",
     "TTSStatus",
     "TTSConfig",
     "TTSData",
