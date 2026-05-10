@@ -9,6 +9,7 @@ from videocaptioner.ui.view.subtitle_interface import SubtitleInterface
 from videocaptioner.ui.view.task_creation_interface import TaskCreationInterface
 from videocaptioner.ui.view.transcription_interface import TranscriptionInterface
 from videocaptioner.ui.view.video_synthesis_interface import VideoSynthesisInterface
+from videocaptioner.ui.view.tts_interface_combined import TTSInterface
 
 
 class HomeInterface(QWidget):
@@ -36,6 +37,7 @@ class HomeInterface(QWidget):
         self.transcription_interface = TranscriptionInterface(self)
         self.subtitle_optimization_interface = SubtitleInterface(self)
         self.video_synthesis_interface = VideoSynthesisInterface(self)
+        self.tts_interface = TTSInterface(self)
 
         self.addSubInterface(
             self.task_creation_interface, "TaskCreationInterface", self.tr("任务创建")
@@ -52,6 +54,11 @@ class HomeInterface(QWidget):
             self.video_synthesis_interface,
             "VideoSynthesisInterface",
             self.tr("字幕视频合成"),
+        )
+        self.addSubInterface(
+            self.tts_interface,
+            "TTSInterface",
+            self.tr("字幕配音"),
         )
 
         self.vBoxLayout.addWidget(self.pivot)
@@ -125,4 +132,5 @@ class HomeInterface(QWidget):
         self.transcription_interface.close()
         self.subtitle_optimization_interface.close()
         self.video_synthesis_interface.close()
+        self.tts_interface.close()
         super().closeEvent(event)

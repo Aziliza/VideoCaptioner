@@ -21,11 +21,11 @@ from videocaptioner.core.constant import INFOBAR_DURATION_FOREVER
 from videocaptioner.ui.common.config import cfg
 from videocaptioner.ui.components.DonateDialog import DonateDialog
 from videocaptioner.ui.thread.version_checker_thread import VersionChecker
-from videocaptioner.ui.view.batch_process_interface import BatchProcessInterface
 from videocaptioner.ui.view.home_interface import HomeInterface
-from videocaptioner.ui.view.llm_logs_interface import LLMLogsInterface
 from videocaptioner.ui.view.setting_interface import SettingInterface
 from videocaptioner.ui.view.subtitle_style_interface import SubtitleStyleInterface
+from videocaptioner.ui.view.batch_process_interface import BatchProcessInterface
+from videocaptioner.ui.view.llm_logs_interface import LLMLogsInterface
 
 LOGO_PATH = ASSETS_PATH / "logo.png"
 
