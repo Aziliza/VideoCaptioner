@@ -157,6 +157,30 @@ class SettingInterface(ScrollArea):
             parent=self.subtitleGroup,
         )
 
+        # TTS 配音配置卡片
+        self.enableTTSCard = SwitchSettingCard(
+            FIF.MICROPHONE,
+            self.tr("启用字幕配音"),
+            self.tr("开启后会在视频合成后自动进行TTS配音并替换视频音轨"),
+            cfg.enable_tts,
+            self.subtitleGroup,
+        )
+        self.ttsVoiceTypeCard = ComboBoxSettingCard(
+            cfg.tts_voice_type,
+            FIF.ROBOT,
+            self.tr("配音声音"),
+            self.tr("选择TTS配音的声音类型"),
+            texts=cfg.tts_voice_type.validator.options,  # type: ignore
+            parent=self.subtitleGroup,
+        )
+        self.ttsUseCacheCard = SwitchSettingCard(
+            FIF.HISTORY,
+            self.tr("使用TTS缓存"),
+            self.tr("开启后会复用已生成的音频片段，避免重复合成"),
+            cfg.tts_use_cache,
+            self.subtitleGroup,
+        )
+
         # 保存配置卡片
         self.savePathCard = PushSettingCard(
             self.tr("工作文件夹"),
@@ -245,6 +269,9 @@ class SettingInterface(ScrollArea):
         self.subtitleGroup.addSettingCard(self.needVideoCard)
         self.subtitleGroup.addSettingCard(self.softSubtitleCard)
         self.subtitleGroup.addSettingCard(self.videoQualityCard)
+        self.subtitleGroup.addSettingCard(self.enableTTSCard)
+        self.subtitleGroup.addSettingCard(self.ttsVoiceTypeCard)
+        self.subtitleGroup.addSettingCard(self.ttsUseCacheCard)
 
         self.saveGroup.addSettingCard(self.savePathCard)
         self.saveGroup.addSettingCard(self.cacheEnabledCard)

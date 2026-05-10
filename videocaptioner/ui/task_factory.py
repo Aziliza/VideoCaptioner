@@ -11,6 +11,8 @@ from videocaptioner.core.entities import (
     SubtitleTask,
     SynthesisConfig,
     SynthesisTask,
+    TTSConfig,
+    TTSTask,
     TranscribeConfig,
     TranscribeTask,
     TranscriptAndSubtitleTask,
@@ -261,6 +263,43 @@ class TaskFactory:
         )
 
     @staticmethod
+    def create_tts_task(
+        subtitle_path: str,
+        video_path: str,
+        need_next_task: bool = False,
+        task_id: Optional[str] = None,
+    ) -> TTSTask:
+        """创建 TTS 配音任务"""
+        tts_config = TTSConfig(
+            voice_type=getattr(cfg, "tts_voice_type", "冰糖"),
+            use_cache=getattr(cfg, "tts_use_cache", True),
+            enable_tts=getattr(cfg, "enable_tts", False),
+        )
+        tts_output_dir = str(Path(video_path).parent / "tts")
+        tts_config.tts_output_dir = tts_output_dir
+
+        task = TTSTask(
+            queued_at=datetime.datetime.now(),
+            subtitle_path=subtitle_path,
+            video_path=video_path,
+            tts_output_dir=tts_output_dir,
+            need_next_task=need_next_task,
+            tts_config=tts_config,
+        )
+        if task_id:
+            task.task_id = task_id
+        return task
+
+    @staticmethod
+    def create_tts_config() -> TTSConfig:
+        """创建 TTS 配置"""
+        return TTSConfig(
+            voice_type=getattr(cfg, "tts_voice_type", "冰糖"),
+            use_cache=getattr(cfg, "tts_use_cache", True),
+            enable_tts=getattr(cfg, "enable_tts", False),
+        )
+
+    @staticmethod
     def create_full_process_task(
         file_path: str,
         output_path: Optional[str] = None,
@@ -268,15 +307,24 @@ class TaskFactory:
         subtitle_config: Optional[SubtitleConfig] = None,
         synthesis_config: Optional[SynthesisConfig] = None,
     ) -> FullProcessTask:
-        """创建完整处理任务（转录+字幕+合成）"""
+        """创建完整处理任务（转录+字幕+合成+TTS）"""
         if output_path is None:
             output_path = str(
                 Path(file_path).parent
                 / f"{Path(file_path).stem}_final{Path(file_path).suffix}"
             )
 
+        tts_config = None
+        if getattr(cfg, "enable_tts", False):
+            tts_config = TaskFactory.create_tts_config()
+            tts_config.tts_output_dir = str(Path(file_path).parent / "tts")
+
         return FullProcessTask(
             queued_at=datetime.datetime.now(),
             file_path=file_path,
             output_path=output_path,
+            transcribe_config=transcribe_config,
+            subtitle_config=subtitle_config,
+            synthesis_config=synthesis_config,
+            tts_config=tts_config,
         )

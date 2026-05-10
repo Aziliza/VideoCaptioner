@@ -385,9 +385,10 @@ def merge_audio_by_subtitle(
                 audio_info.append(None)
 
         # 第二步：计算调整后的时间轴，解决重叠问题
+        # 策略：确保每个音频完全在前一个音频播放完毕后才开始，避免任何重叠
         adjusted_timings = []
         last_end_time = 0  # 上一个音频的结束时间
-        overlap_fixed = 0  # 修复的重叠数量
+        adjustments_made = 0  # 调整数量
 
         for idx, info in enumerate(audio_info):
             if info is None:
@@ -396,36 +397,19 @@ def merge_audio_by_subtitle(
 
             audio, original_start, original_end, audio_duration = info
 
-            # 根据原始字幕的开始时间和上一个音频的结束时间，确定新的开始时间
-            # 原则：确保不与上一个音频重叠，同时尽量保持原始时间轴
-            new_start_time = max(original_start, last_end_time)
-
-            # 计算新的结束时间
+            # 新的开始时间：直接接在上一个音频的结束时间之后
+            new_start_time = last_end_time
             new_end_time = new_start_time + audio_duration
 
-            # 检查是否与下一个字幕重叠（如果有下一个）
-            if idx + 1 < len(audio_info) and audio_info[idx + 1] is not None:
-                _, next_original_start, _, _ = audio_info[idx + 1]
-                if new_end_time > next_original_start:
-                    # 与下一个字幕的原始开始时间重叠，我们需要截断当前音频
-                    # 但至少保留一个最小长度（比如100ms）
-                    min_duration = 100
-                    max_allowed_duration = next_original_start - new_start_time
-                    if max_allowed_duration > min_duration:
-                        audio = audio[:max_allowed_duration]
-                        new_end_time = new_start_time + max_allowed_duration
-                        logger.debug(f"音频 {idx + 1}: 为避免与下一个重叠，截断到 {max_allowed_duration}ms")
-                    overlap_fixed += 1
-
-            # 检查是否与上一个音频有重叠
-            if new_start_time > original_start:
-                overlap_fixed += 1
-                logger.debug(f"音频 {idx + 1}: 检测到重叠，调整开始时间从 {original_start}ms 到 {new_start_time}ms")
+            # 记录调整信息
+            if new_start_time != original_start:
+                adjustments_made += 1
+                logger.debug(f"音频 {idx + 1}: 调整开始时间 {original_start}ms -> {new_start_time}ms, 结束时间 {original_end}ms -> {new_end_time}ms")
 
             adjusted_timings.append((audio, new_start_time, new_end_time))
             last_end_time = new_end_time
 
-        logger.info(f"时间轴调整完成，共修复 {overlap_fixed} 处重叠")
+        logger.info(f"时间轴调整完成，共调整 {adjustments_made} 个音频位置")
 
         # 第三步：创建合并后的音频
         # 计算最终需要的总时长

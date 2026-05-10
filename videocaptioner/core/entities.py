@@ -815,8 +815,61 @@ class TranscriptAndSubtitleTask:
 
 
 @dataclass
+class TTSConfig:
+    """TTS配置类"""
+
+    # 语音选择
+    voice_type: str = "冰糖"
+    # 是否使用缓存
+    use_cache: bool = True
+    # 是否启用 TTS 功能
+    enable_tts: bool = False
+    # 输出音频目录
+    tts_output_dir: Optional[str] = None
+
+    def print_config(self) -> str:
+        """Print TTS configuration"""
+        lines = ["=============== TTS Task ==============="]
+        lines.append(f"Enable: {self.enable_tts}")
+        if self.enable_tts:
+            lines.append(f"Voice Type: {self.voice_type}")
+            lines.append(f"Use Cache: {self.use_cache}")
+        lines.append("=" * 44)
+        return "\n".join(lines)
+
+
+@dataclass
+class TTSTask:
+    """TTS配音任务类"""
+
+    # 任务标识
+    task_id: str = field(default_factory=_generate_task_id)
+
+    queued_at: Optional[datetime.datetime] = None
+    started_at: Optional[datetime.datetime] = None
+    completed_at: Optional[datetime.datetime] = None
+
+    # 输入：字幕文件
+    subtitle_path: str = ""
+    # 输入：原始视频文件（用于音轨替换）
+    video_path: str = ""
+
+    # 输出：TTS 音频目录
+    tts_output_dir: Optional[str] = None
+    # 输出：合并后的音频文件
+    merged_audio_path: Optional[str] = None
+    # 输出：音轨替换后的视频文件
+    final_output_path: Optional[str] = None
+
+    # 是否需要执行下一个任务（音频合并）
+    need_next_task: bool = True
+
+    tts_config: Optional[TTSConfig] = None
+
+
+@dataclass
 class FullProcessTask:
-    """完整处理任务类(转录+字幕+合成)"""
+    """完整处理任务类(转录+字幕+合成+TTS)"""
 
     # 任务标识
     task_id: str = field(default_factory=_generate_task_id)
@@ -833,6 +886,7 @@ class FullProcessTask:
     transcribe_config: Optional[TranscribeConfig] = None
     subtitle_config: Optional[SubtitleConfig] = None
     synthesis_config: Optional[SynthesisConfig] = None
+    tts_config: Optional[TTSConfig] = None
 
 
 class BatchTaskType(Enum):

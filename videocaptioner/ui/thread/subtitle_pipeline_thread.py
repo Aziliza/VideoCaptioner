@@ -1,4 +1,5 @@
 import datetime
+from pathlib import Path
 
 from PyQt5.QtCore import QThread, pyqtSignal
 
@@ -6,12 +7,14 @@ from videocaptioner.core.entities import (
     FullProcessTask,
     SubtitleTask,
     SynthesisTask,
+    TTSTask,
     TranscribeTask,
 )
 from videocaptioner.core.utils.logger import setup_logger
 
 from .subtitle_thread import SubtitleThread
 from .transcript_thread import TranscriptThread
+from .tts_thread import TTSThread
 from .video_synthesis_thread import VideoSynthesisThread
 
 logger = setup_logger("subtitle_pipeline_thread")
@@ -22,6 +25,7 @@ class SubtitlePipelineThread(QThread):
     1. 转录生成字幕
     2. 字幕优化/翻译
     3. 视频合成
+    4. TTS 配音（可选）
     """
 
     progress = pyqtSignal(int, str)  # 进度值, 进度描述
@@ -47,6 +51,8 @@ class SubtitlePipelineThread(QThread):
             logger.info(f"\n{self.task.subtitle_config.print_config()}")
             if self.task.synthesis_config:
                 logger.info(f"\n{self.task.synthesis_config.print_config()}")
+            if self.task.tts_config:
+                logger.info(f"\n{self.task.tts_config.print_config()}")
             self.progress.emit(0, self.tr("开始转录"))
 
             # 创建转录任务
@@ -60,7 +66,7 @@ class SubtitlePipelineThread(QThread):
             )
             transcript_thread = TranscriptThread(transcribe_task)
             transcript_thread.progress.connect(
-                lambda value, msg: self.progress.emit(int(value * 0.4), msg)
+                lambda value, msg: self.progress.emit(int(value * 0.3), msg)
             )
             transcript_thread.error.connect(handle_error)
             transcript_thread.run()
@@ -71,7 +77,7 @@ class SubtitlePipelineThread(QThread):
 
             # 2. 字幕优化/翻译
             # self.task.status = Task.Status.OPTIMIZING
-            self.progress.emit(40, self.tr("开始优化字幕"))
+            self.progress.emit(30, self.tr("开始优化字幕"))
 
             # 创建字幕任务
             subtitle_task = SubtitleTask(
@@ -86,7 +92,7 @@ class SubtitlePipelineThread(QThread):
             )
             optimization_thread = SubtitleThread(subtitle_task)
             optimization_thread.progress.connect(
-                lambda value, msg: self.progress.emit(int(40 + value * 0.2), msg)
+                lambda value, msg: self.progress.emit(int(30 + value * 0.2), msg)
             )
             optimization_thread.error.connect(handle_error)
             optimization_thread.run()
@@ -97,7 +103,7 @@ class SubtitlePipelineThread(QThread):
 
             # 3. 视频合成
             # self.task.status = Task.Status.GENERATING
-            self.progress.emit(80, self.tr("开始合成视频"))
+            self.progress.emit(50, self.tr("开始合成视频"))
 
             # 创建合成任务
             synthesis_task = SynthesisTask(
@@ -111,7 +117,7 @@ class SubtitlePipelineThread(QThread):
             )
             synthesis_thread = VideoSynthesisThread(synthesis_task)
             synthesis_thread.progress.connect(
-                lambda value, msg: self.progress.emit(int(70 + value * 0.3), msg)
+                lambda value, msg: self.progress.emit(int(50 + value * 0.2), msg)
             )
             synthesis_thread.error.connect(handle_error)
             synthesis_thread.run()
@@ -119,6 +125,49 @@ class SubtitlePipelineThread(QThread):
             if self.has_error:
                 logger.info("视频合成过程中发生错误，终止流程")
                 return
+
+            # 4. TTS 配音（可选）
+            if self.task.tts_config and self.task.tts_config.enable_tts:
+                self.progress.emit(70, self.tr("开始TTS配音"))
+                logger.info("TTS配音功能已启用，开始处理")
+
+                # 查找仅原文的字幕文件
+                subtitle_path = subtitle_task.output_path
+                if subtitle_path:
+                    subtitle_dir = Path(subtitle_path).parent
+                    # 尝试查找仅原文的字幕文件
+                    original_subtitles = list(subtitle_dir.glob("*仅原文*"))
+                    if original_subtitles:
+                        tts_subtitle_path = str(original_subtitles[0])
+                    else:
+                        tts_subtitle_path = subtitle_path
+                else:
+                    tts_subtitle_path = ""
+
+                if not tts_subtitle_path:
+                    logger.warning("找不到合适的字幕文件用于TTS")
+                else:
+                    tts_output_dir = Path(self.task.file_path).parent / "tts"
+                    tts_task = TTSTask(
+                        subtitle_path=tts_subtitle_path,
+                        video_path=self.task.file_path,
+                        tts_output_dir=str(tts_output_dir),
+                        need_next_task=False,
+                        tts_config=self.task.tts_config,
+                        queued_at=self.task.queued_at,
+                        started_at=self.task.started_at,
+                        completed_at=self.task.completed_at,
+                    )
+                    tts_thread = TTSThread(tts_task)
+                    tts_thread.progress.connect(
+                        lambda value, msg: self.progress.emit(int(70 + value * 0.3), msg)
+                    )
+                    tts_thread.error.connect(handle_error)
+                    tts_thread.run()
+
+                    if self.has_error:
+                        logger.info("TTS配音过程中发生错误")
+                        # TTS 失败不影响整体流程完成
 
             # self.task.status = FullProcessTask.Status.COMPLETED  # type: ignore
             logger.info("处理完成")

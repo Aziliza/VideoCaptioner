@@ -324,6 +324,16 @@ class Config(QConfig):
         "Update", "CheckUpdateAtStartUp", True, BoolValidator()
     )
 
+    # ------------------- TTS 配音配置 -------------------
+    enable_tts = ConfigItem("TTS", "EnableTTS", False, BoolValidator())
+    tts_voice_type = OptionsConfigItem(
+        "TTS",
+        "TTSVoiceType",
+        "冰糖",
+        OptionsValidator(["冰糖", "茉莉", "苏打", "白桦"]),
+    )
+    tts_use_cache = ConfigItem("TTS", "TTSUseCache", True, BoolValidator())
+
     # ------------------- 缓存配置 -------------------
     cache_enabled = ConfigItem("Cache", "CacheEnabled", True, BoolValidator())
 
